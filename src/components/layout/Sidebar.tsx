@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
-import { auth } from "@/lib/firebase";
+import { db, auth } from "@/lib/firebase";
 import { signOut } from "firebase/auth";
+import { collection, query, where, onSnapshot } from "firebase/firestore";
 import { 
   MessageSquare, 
   LayoutDashboard, 
@@ -31,6 +32,45 @@ export default function Sidebar() {
   const [collapsed, setCollapsed] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
 
+  // Counters State
+  const [unreadMessages, setUnreadMessages] = useState(0);
+  const [openTasks, setOpenTasks] = useState(0);
+  const [myFocusTasks, setMyFocusTasks] = useState(0);
+
+  // Firestore Listeners for Counters
+  useEffect(() => {
+    if (!user) return;
+
+    // 1. Listen for open tasks overall
+    const tasksQuery = query(collection(db, "tasks"), where("status", "!=", "done"));
+    const unsubTasks = onSnapshot(tasksQuery, (snapshot) => {
+      setOpenTasks(snapshot.size);
+      
+      // Calculate my focus tasks (assigned to me, not done)
+      // We do this client side from the same snapshot to save reads, or use a separate query
+      let myTasksCount = 0;
+      snapshot.forEach(doc => {
+        const data = doc.data();
+        if (data.assigneeId === user.uid) {
+          myTasksCount++;
+        }
+      });
+      setMyFocusTasks(myTasksCount);
+    });
+
+    // 2. Listen for "unread" messages (for MVP, let's just count total messages today, or all messages)
+    // To properly do unread, we'd need a lastReadTimestamp. We will just show total messages for the general channel as an example.
+    const msgsQuery = query(collection(db, "messages"), where("channelId", "==", "general"));
+    const unsubMsgs = onSnapshot(msgsQuery, (snapshot) => {
+      setUnreadMessages(snapshot.size); // Temporary implementation for MVP
+    });
+
+    return () => {
+      unsubTasks();
+      unsubMsgs();
+    };
+  }, [user]);
+
   const handleSignOut = async () => {
     try {
       await signOut(auth);
@@ -41,10 +81,28 @@ export default function Sidebar() {
 
   const navItems = [
     { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard, badge: null, badgeColor: "" },
-    { name: "Chat", href: "/chat/general", icon: MessageSquare, badge: "3", badgeColor: "bg-red-500/10 text-red-500 border-red-500/20" },
-    { name: "Task Board", href: "/tasks", icon: CheckSquare, badge: "12", badgeColor: "bg-amber-500/10 text-amber-500 border-amber-500/20" },
-    { name: "My Focus", href: "/focus", icon: CalendarRange, badge: "5", badgeColor: "bg-indigo-500/10 text-indigo-400 border-indigo-500/20" },
-    { name: "Meetings", href: "/meetings", icon: Presentation, badge: "2", badgeColor: "bg-blue-500/10 text-blue-400 border-blue-500/20" },
+    { 
+      name: "Chat", 
+      href: "/chat/general", 
+      icon: MessageSquare, 
+      badge: unreadMessages > 0 ? unreadMessages.toString() : null, 
+      badgeColor: "bg-red-500/10 text-red-500 border-red-500/20" 
+    },
+    { 
+      name: "Task Board", 
+      href: "/tasks", 
+      icon: CheckSquare, 
+      badge: openTasks > 0 ? openTasks.toString() : null, 
+      badgeColor: "bg-amber-500/10 text-amber-500 border-amber-500/20" 
+    },
+    { 
+      name: "My Focus", 
+      href: "/focus", 
+      icon: CalendarRange, 
+      badge: myFocusTasks > 0 ? myFocusTasks.toString() : null, 
+      badgeColor: "bg-indigo-500/10 text-indigo-400 border-indigo-500/20" 
+    },
+    { name: "Meetings", href: "/meetings", icon: Presentation, badge: null, badgeColor: "" },
     { name: "AI Standup", href: "/standup", icon: Bot, badge: "New", badgeColor: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" },
     { name: "Smart Search", href: "/search", icon: Search, badge: null, badgeColor: "" },
   ];
